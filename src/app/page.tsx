@@ -10,6 +10,7 @@ import { Pricing } from "@/components/sections/pricing";
 import { Faq } from "@/components/sections/faq";
 import { SiteFooter } from "@/components/sections/site-footer";
 import { siteConfig } from "@/lib/site-config";
+import { SITE_TITLE } from "@/lib/site-title";
 import { PageSections } from "@/components/page-builder/page-sections";
 import { PreviewBar } from "@/components/cms/preview-bar";
 import { getPage } from "@/lib/cms/public";
@@ -35,9 +36,11 @@ const baseMetadata: Metadata = {
   twitter: { card: "summary_large_image", title, description, images: ["/brand/novarox-logo.png"] },
 };
 
+// The Home tab always reads the company name; the SEO title still feeds the share (OG/Twitter) title.
 export async function generateMetadata(): Promise<Metadata> {
   const page = await getPage("home");
-  return page ? withPageSeo(baseMetadata, page.data.seo) : baseMetadata;
+  const meta = page ? withPageSeo(baseMetadata, page.data.seo) : baseMetadata;
+  return { ...meta, title: { absolute: SITE_TITLE } };
 }
 
 const jsonLd = [

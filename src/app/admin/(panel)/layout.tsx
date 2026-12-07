@@ -87,7 +87,7 @@ async function RequestTime() {
 export default function PanelLayout({ children }: { children: React.ReactNode }) {
   if (!isDatabaseConfigured()) {
     // Without a database the panel is a static notice; the marker keeps routes with dynamic
-    // segments (whose metadata depends on params via app/icon.png) valid at build time.
+    // segments (whose metadata depends on params via the app/icon*.png files) valid at build time.
     return (
       <>
         <NotConfigured />

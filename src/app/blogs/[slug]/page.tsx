@@ -26,6 +26,7 @@ import {
 } from "@/lib/blog";
 import { SERVICE_LINKS } from "@/lib/industries";
 import { siteConfig } from "@/lib/site-config";
+import { brandTitle } from "@/lib/site-title";
 import { getBlog } from "@/lib/blog/store";
 import { PreviewBar } from "@/components/cms/preview-bar";
 
@@ -50,7 +51,7 @@ export async function generateMetadata({
   const path = articlePath(a.slug);
   const share = a.ogImage ?? { src: a.cover.src, alt: a.cover.alt, width: a.cover.width, height: a.cover.height };
   return {
-    title: a.seoTitle,
+    title: brandTitle(a.seoTitle),
     description: a.description,
     keywords: [],
     alternates: { canonical: a.canonical || path },

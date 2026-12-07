@@ -6,6 +6,7 @@ import { GoogleAnalytics } from "@/components/analytics/google-analytics";
 import { getSiteSettings } from "@/lib/cms/public";
 import { SiteSettingsProvider } from "@/components/site/site-settings-context";
 import { HeaderStateScript } from "@/components/site/header-state-script";
+import { SITE_TITLE } from "@/lib/site-title";
 
 // The site's single typeface. Manrope is a variable font, so one self-hosted file covers
 // every weight the site uses (400–800).
@@ -16,13 +17,18 @@ const manrope = Manrope({
 });
 
 // Site-wide defaults come from CMS → Site settings → Default SEO (code defaults without a database).
+// The fallback tab title (pages without their own) is always the company name; the CMS default
+// title still feeds the default share (OG/Twitter) title. Icons and the web manifest are the
+// file-convention files in this folder (favicon.ico, icon1–4.png, apple-icon.png, manifest.ts).
 export async function generateMetadata(): Promise<Metadata> {
   const { data } = await getSiteSettings();
   const { siteName, defaultTitle: title, defaultDescription: description, ogImage } = data.seo;
   const image = ogImage.src || "/brand/novarox-logo.png";
   return {
     metadataBase: new URL("https://www.novaroxdigital.com"),
-    title,
+    title: SITE_TITLE,
+    applicationName: SITE_TITLE,
+    appleWebApp: { title: "NovaroX" },
     description,
     keywords: [
       "digital marketing agency",

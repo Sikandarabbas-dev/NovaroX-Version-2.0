@@ -5,6 +5,7 @@ import { SiteHeader } from "@/components/sections/site-header";
 import { SiteFooter } from "@/components/sections/site-footer";
 import { BookingModeNote, CallBooking } from "@/components/booking/call-booking";
 import { siteConfig } from "@/lib/site-config";
+import { brandTitle } from "@/lib/site-title";
 
 const title = "Book a 15-Minute Discovery Call | NovaroX";
 const description =
@@ -12,7 +13,7 @@ const description =
 const path = siteConfig.bookingPath;
 
 export const metadata: Metadata = {
-  title,
+  title: brandTitle(title),
   description,
   alternates: { canonical: path },
   openGraph: {

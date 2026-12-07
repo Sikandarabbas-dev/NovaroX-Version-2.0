@@ -1,16 +1,17 @@
 import type { Metadata } from "next";
 import type { PageSeo } from "./collections/pages";
+import { brandTitle } from "@/lib/site-title";
 
 /**
  * Applies a page's CMS SEO settings to the metadata the page had in code. Only the values the
- * owner controls are replaced (title, description, canonical, share image, noindex), so with the
- * imported settings the metadata is exactly what it was before.
+ * owner controls are replaced (title, description, canonical, share image, noindex). The tab
+ * title gets the site's brand suffix (brandTitle); share titles keep the stored title.
  */
 export function withPageSeo(base: Metadata, seo: PageSeo): Metadata {
   const { title, description } = seo;
   const meta: Metadata = {
     ...base,
-    title,
+    title: brandTitle(title),
     description,
     openGraph: base.openGraph ? { ...base.openGraph, title, description } : undefined,
     twitter: base.twitter ? { ...base.twitter, title, description } : undefined,

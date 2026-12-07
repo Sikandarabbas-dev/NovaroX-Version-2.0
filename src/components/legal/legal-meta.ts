@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import type { LegalPageView } from "@/lib/cms/public";
 import { siteConfig } from "@/lib/site-config";
+import { brandTitle } from "@/lib/site-title";
 
 export function legalMetadata(doc: LegalPageView): Metadata {
   const path = doc.path;
   const url = `${siteConfig.website}${path}`;
   return {
-    title: doc.seoTitle,
+    title: brandTitle(doc.seoTitle),
     description: doc.description,
     keywords: [],
     alternates: { canonical: path },
