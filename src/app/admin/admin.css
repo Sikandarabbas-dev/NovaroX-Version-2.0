@@ -1,0 +1,276 @@
+/* NovaroX admin theme. Scoped to .adm-root so the public site (light-only) is untouched.
+   Palette: deep ink surfaces, a violet→cyan accent for the product chrome, brand orange only
+   for small brand moments. Chart series use the validated dark categorical steps
+   (validate_palette.js, surface #0e1322: all checks pass). */
+
+.adm-root {
+  color-scheme: dark;
+  --adm-bg: #070a13;
+  --adm-panel: #0e1322;
+  --adm-panel-2: #141a2d;
+  --adm-raise: #1a2138;
+  --adm-line: rgb(148 163 184 / 0.12);
+  --adm-line-strong: rgb(148 163 184 / 0.22);
+  --adm-text: #e7ebf3;
+  --adm-muted: #8f9ab0;
+  --adm-faint: #5f6a80;
+  --adm-accent: #8b7cff;
+  --adm-accent-2: #38bdf8;
+  --adm-brand: #ff5e1a;
+  --adm-good: #34d399;
+  --adm-warn: #fbbf24;
+  --adm-bad: #f87171;
+  /* Chart chrome + categorical series (fixed order, never cycled). */
+  --viz-grid: #232a3d;
+  --viz-axis: #3a4358;
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+
+  min-height: 100dvh;
+  background:
+    radial-gradient(1200px 600px at 85% -10%, rgb(139 124 255 / 0.10), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, rgb(56 189 248 / 0.07), transparent 60%),
+    var(--adm-bg);
+  color: var(--adm-text);
+  font-feature-settings: "ss01";
+}
+
+.adm-root ::selection {
+  background: var(--adm-accent);
+  color: #fff;
+}
+
+.adm-root :focus-visible {
+  outline: 2px solid var(--adm-accent-2);
+  outline-offset: 2px;
+}
+
+/* Component classes live in the components layer, like the site's own (globals.css), so
+   Tailwind utilities on the same element (w-72, px-3 …) win as expected. */
+@layer components {
+  .adm-card {
+    border: 1px solid var(--adm-line);
+    background: linear-gradient(180deg, rgb(255 255 255 / 0.025), transparent 40%), var(--adm-panel);
+    border-radius: 18px;
+    box-shadow: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 20px 40px -24px rgb(0 0 0 / 0.6);
+  }
+
+  .adm-label {
+    display: block;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--adm-muted);
+    margin-bottom: 6px;
+  }
+
+  .adm-input {
+    width: 100%;
+    border-radius: 12px;
+    border: 1px solid var(--adm-line-strong);
+    background: rgb(7 10 19 / 0.6);
+    color: var(--adm-text);
+    padding: 10px 14px;
+    font-size: 14.5px;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  .adm-input::placeholder {
+    color: var(--adm-faint);
+  }
+  .adm-input:focus {
+    outline: none;
+    border-color: var(--adm-accent);
+    box-shadow: 0 0 0 3px rgb(139 124 255 / 0.22);
+  }
+  .adm-input[aria-invalid="true"] {
+    border-color: var(--adm-bad);
+  }
+  select.adm-input {
+    appearance: none;
+    padding-right: 34px;
+    background-image: linear-gradient(45deg, transparent 50%, var(--adm-muted) 50%),
+      linear-gradient(135deg, var(--adm-muted) 50%, transparent 50%);
+    background-position: calc(100% - 18px) 55%, calc(100% - 13px) 55%;
+    background-size: 5px 5px;
+    background-repeat: no-repeat;
+  }
+
+  .adm-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border-radius: 12px;
+    padding: 10px 16px;
+    font-size: 14px;
+    font-weight: 650;
+    line-height: 1.2;
+    transition: background-color 0.2s, border-color 0.2s, color 0.2s, transform 0.2s, opacity 0.2s;
+    white-space: nowrap;
+  }
+  .adm-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+  .adm-btn-primary {
+    background: linear-gradient(135deg, #8b7cff, #6d5df5);
+    color: #fff;
+    box-shadow: 0 8px 24px -12px rgb(139 124 255 / 0.8), 0 1px 0 rgb(255 255 255 / 0.18) inset;
+  }
+  .adm-btn-primary:not(:disabled):hover {
+    background: linear-gradient(135deg, #9a8dff, #7a6bff);
+  }
+  .adm-btn-ghost {
+    border: 1px solid var(--adm-line-strong);
+    color: var(--adm-text);
+    background: rgb(255 255 255 / 0.02);
+  }
+  .adm-btn-ghost:not(:disabled):hover {
+    background: rgb(255 255 255 / 0.06);
+  }
+  .adm-btn-danger {
+    border: 1px solid rgb(248 113 113 / 0.35);
+    color: #fecaca;
+    background: rgb(248 113 113 / 0.08);
+  }
+  .adm-btn-danger:not(:disabled):hover {
+    background: rgb(248 113 113 / 0.16);
+  }
+
+  .adm-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 999px;
+    border: 1px solid var(--adm-line-strong);
+    padding: 3px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--adm-muted);
+  }
+
+  .adm-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+  }
+  .adm-table th {
+    text-align: left;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--adm-faint);
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--adm-line);
+  }
+  .adm-table td {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--adm-line);
+    vertical-align: middle;
+  }
+  .adm-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  .adm-table tbody tr:hover td {
+    background: rgb(255 255 255 / 0.018);
+  }
+
+  .adm-num {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .adm-skeleton {
+    border-radius: 12px;
+    background: linear-gradient(90deg, rgb(255 255 255 / 0.03), rgb(255 255 255 / 0.07), rgb(255 255 255 / 0.03));
+    background-size: 200% 100%;
+    animation: adm-shimmer 1.4s ease-in-out infinite;
+  }
+  @keyframes adm-shimmer {
+    to {
+      background-position: -200% 0;
+    }
+  }
+
+  .adm-live-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--adm-good);
+    box-shadow: 0 0 0 0 rgb(52 211 153 / 0.6);
+    animation: adm-pulse 2s ease-out infinite;
+  }
+  @keyframes adm-pulse {
+    to {
+      box-shadow: 0 0 0 8px rgb(52 211 153 / 0);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .adm-skeleton,
+    .adm-live-dot {
+      animation: none;
+    }
+  }
+}
+
+/* Overscroll and short pages show the admin background, not the site's white body. */
+body:has(.adm-root) {
+  background: #070a13;
+}
+
+/* Sign-in screens (AuthFrame): glass card fields with underline inputs and a white button.
+   Scoped to .adm-auth and kept in the components layer so utilities still override. */
+@layer components {
+  .adm-auth .adm-label {
+    color: rgb(255 255 255 / 0.7);
+    font-size: 12px;
+    letter-spacing: 0.02em;
+  }
+  .adm-auth .adm-input {
+    border: 0;
+    border-bottom: 1px solid rgb(255 255 255 / 0.32);
+    border-radius: 0;
+    background: transparent;
+    padding: 10px 40px 10px 2px;
+    color: #fff;
+  }
+  .adm-auth .adm-input:focus {
+    border-bottom-color: #fff;
+    box-shadow: 0 1px 0 0 #fff;
+  }
+  .adm-auth .adm-input[aria-invalid="true"] {
+    border-bottom-color: var(--adm-bad);
+  }
+  .adm-auth .adm-btn-primary {
+    border-radius: 999px;
+    background: #fff;
+    color: #0b1020;
+    font-weight: 700;
+    box-shadow: 0 12px 30px -14px rgb(56 189 248 / 0.7);
+  }
+  .adm-auth .adm-btn-primary:not(:disabled):hover {
+    background: #e6f0ff;
+  }
+  .adm-auth-spin {
+    animation: adm-auth-spin 90s linear infinite;
+  }
+  .adm-auth-spin-rev {
+    animation: adm-auth-spin 120s linear infinite reverse;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .adm-auth-spin,
+    .adm-auth-spin-rev {
+      animation: none;
+    }
+  }
+}
+
+@keyframes adm-auth-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
