@@ -90,47 +90,19 @@ export function SiteHeader() {
   const pathname = usePathname();
   const onHome = pathname === "/";
   const resolve = (href: string) => (href.startsWith("#") && !onHome ? `/${href}` : href);
-  const [scrolled, setScrolled] = useState(false);
   const [servicesOpen, setServicesOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mobileServices, setMobileServices] = useState(false);
   const [hovered, setHovered] = useState<string | null>(null);
   const closeTimer = useRef<number | null>(null);
-  // Home only: the header has no background strip while it sits over the hero (#top). The
-  // server HTML already renders it transparent, so there is no flash on load. An
-  // IntersectionObserver (not a scroll threshold) decides when the hero is behind the header;
-  // the first result is applied without a transition, so a page restored mid-scroll does not
-  // animate its strip in late.
-  const [pastHero, setPastHero] = useState(false);
-  const [heroReady, setHeroReady] = useState(false);
-  const transparent = onHome && !pastHero && !mobileOpen;
-
+  // See-through vs solid is not React state: the inline HeaderStateScript (root layout) keeps
+  // data-header / data-header-scrolled on <html> current from the first frame, independent of
+  // hydration, and the .site-header rules in globals.css style both states. Only Home (data-home)
+  // can be see-through, and an open mobile menu (data-menu-open) always shows the solid strip.
+  // After a client-side route change the new page's hero is measured again.
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 24);
-    onScroll();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
-
-  useEffect(() => {
-    if (!onHome) return;
-    const hero = document.getElementById("top");
-    if (!hero) return;
-    let frame = 0;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        setPastHero(!entry.isIntersecting);
-        if (!frame) frame = requestAnimationFrame(() => requestAnimationFrame(() => setHeroReady(true)));
-      },
-      // The hero counts as "behind the header" while any of it is below the header's bottom edge.
-      { rootMargin: "-84px 0px 0px 0px" },
-    );
-    observer.observe(hero);
-    return () => {
-      observer.disconnect();
-      cancelAnimationFrame(frame);
-    };
-  }, [onHome]);
+    (window as Window & { __nxHeader?: () => void }).__nxHeader?.();
+  }, [pathname]);
 
   useEffect(() => {
     document.body.style.overflow = mobileOpen ? "hidden" : "";
@@ -163,16 +135,10 @@ export function SiteHeader() {
   return (
     <>
     <header
-      data-transparent={transparent || undefined}
-      className={`fixed inset-x-0 top-0 z-50 border-b ${
-        !onHome || heroReady ? "transition-[background-color,border-color,box-shadow,backdrop-filter] duration-500" : ""
-      } ${
-        transparent
-          ? "border-transparent bg-transparent shadow-none [text-shadow:0_1px_14px_rgba(3,5,10,0.95)]"
-          : `border-white/10 shadow-[0_16px_44px_-28px_rgba(0,0,0,0.9)] backdrop-blur-xl ${
-              scrolled ? "bg-[#0b142b]/98" : "bg-[#0b142b]/88"
-            }`
-      }`}
+      data-site-header=""
+      data-home={onHome || undefined}
+      data-menu-open={mobileOpen || undefined}
+      className="site-header fixed inset-x-0 top-0 z-50 border-b"
     >
       <div className="wrap flex h-[78px] items-center justify-between gap-6 lg:h-[84px]">
         <a

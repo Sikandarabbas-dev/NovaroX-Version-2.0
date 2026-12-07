@@ -21,7 +21,13 @@ const nextConfig: NextConfig = {
   // Native argon2 binding: load it from node_modules at runtime instead of bundling it.
   serverExternalPackages: ["@node-rs/argon2"],
   images: {
-    formats: ["image/avif", "image/webp"],
+    // WebP only: AVIF files are a little smaller, but encoding them on a cache miss took up to
+    // ~3 s per large image on Vercel (WebP: well under 1 s), which is what made photos appear
+    // late on first visits after a deploy or cache expiry.
+    formats: ["image/webp"],
+    // Optimised images are cached for 31 days. Safe because sources never change in place:
+    // files in /public get a new name when replaced and CMS uploads use unique (UUID) paths.
+    minimumCacheTTL: 2678400,
     qualities: [70, 75, 80, 85, 90, 100],
     remotePatterns: supabaseHost
       ? [{ protocol: "https", hostname: supabaseHost, pathname: "/storage/v1/object/public/**" }]

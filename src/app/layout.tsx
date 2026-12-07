@@ -5,6 +5,7 @@ import { gaMeasurementId } from "@/lib/analytics/config";
 import { GoogleAnalytics } from "@/components/analytics/google-analytics";
 import { getSiteSettings } from "@/lib/cms/public";
 import { SiteSettingsProvider } from "@/components/site/site-settings-context";
+import { HeaderStateScript } from "@/components/site/header-state-script";
 
 // The site's single typeface. Manrope is a variable font, so one self-hosted file covers
 // every weight the site uses (400–800).
@@ -56,8 +57,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const measurementId = gaMeasurementId();
   const { data: settings } = await getSiteSettings();
   return (
-    <html lang="en" className={manrope.variable}>
+    // suppressHydrationWarning: <html> carries the header-state attributes set by the inline
+    // script below before React hydrates (it only silences this one element's attributes).
+    // data-scroll-behavior="smooth": Next turns the CSS smooth scrolling (globals.css) off
+    // during route changes, so a navigation lands instantly instead of gliding.
+    <html lang="en" className={manrope.variable} data-scroll-behavior="smooth" suppressHydrationWarning>
       <body className="bg-white font-sans text-navy">
+        <HeaderStateScript />
         <a
           href="#main"
           className="sr-only z-[100] rounded-full bg-flame px-5 py-3 text-sm font-semibold text-white focus:not-sr-only focus:fixed focus:left-4 focus:top-4"

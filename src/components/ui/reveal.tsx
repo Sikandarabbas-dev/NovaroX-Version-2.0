@@ -10,9 +10,15 @@ type RevealProps = {
   once?: boolean;
 };
 
-// One observer shared by every Reveal on the page (instead of an animation instance per
-// element). The fade/rise itself is a CSS transition — see `.reveal` in globals.css, which
-// also renders everything statically when the user prefers reduced motion.
+// Progressive scroll reveal. The server HTML shows every Reveal normally, so text and images are
+// visible as soon as the page paints and never wait for JavaScript. When the observer first sees
+// an element:
+//   - already on screen (or scrolled past) → data-revealed="true" straight away (it stays put;
+//     nested reveal-driven details such as the e-commerce tracker still play);
+//   - still below the viewport → data-revealed="false" (hidden off screen, no transition), then
+//     "true" when it scrolls into view, which plays the fade/rise.
+// With once={false} it hides again once it is back below the viewport, so it replays on revisit.
+// One IntersectionObserver is shared by every Reveal on the page. Styles: `.reveal` in globals.css.
 let observer: IntersectionObserver | null = null;
 
 function getObserver() {
@@ -21,10 +27,11 @@ function getObserver() {
       (entries) => {
         for (const entry of entries) {
           const el = entry.target as HTMLElement;
-          if (entry.isIntersecting) {
+          const first = el.dataset.revealed === undefined;
+          if (entry.isIntersecting || (first && entry.boundingClientRect.top < window.innerHeight)) {
             el.dataset.revealed = "true";
             if (el.dataset.revealOnce === "true") observer?.unobserve(el);
-          } else if (el.dataset.revealOnce !== "true") {
+          } else if (first || el.dataset.revealOnce !== "true") {
             el.dataset.revealed = "false";
           }
         }

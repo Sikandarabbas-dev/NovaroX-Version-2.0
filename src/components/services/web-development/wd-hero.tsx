@@ -314,6 +314,7 @@ export function WdHero({ section }: { section?: object } = {}) {
                         src={PREVIEWS.heroMobile.src}
                         alt={PREVIEWS.heroMobile.alt}
                         fill
+                        loading="eager"
                         sizes="118px"
                         className="object-cover object-top"
                       />

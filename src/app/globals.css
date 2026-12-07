@@ -1,5 +1,17 @@
 @import "tailwindcss";
 
+/* Tailwind's default hover: only applies when the *primary* pointer can hover, which Chrome
+   reports as false on many touch-screen laptops even while a mouse or touchpad is in use, so
+   hover effects silently never fired there. Any hover-capable pointer is enough; touch-only
+   phones (no hover pointer at all) still get no sticky hover. */
+@custom-variant hover {
+  @media (any-hover: hover) {
+    &:hover {
+      @slot;
+    }
+  }
+}
+
 @theme {
   --color-navy: #101b35;
   --color-ink: #070e1f;
@@ -157,32 +169,60 @@
   }
 }
 
-/* Scroll reveal (components/ui/reveal.tsx): fade + rise once the element enters the viewport. */
-.reveal {
+/* Site header (components/sections/site-header.tsx). Solid navy strip by default; see-through
+   only on Home while the hero is behind it. The state lives on <html> (data-header, set by the
+   inline HeaderStateScript before first paint), so it never depends on hydration. */
+.site-header {
+  border-bottom-color: rgb(255 255 255 / 0.1);
+  background-color: rgb(11 20 43 / 0.88);
+  box-shadow: 0 16px 44px -28px rgb(0 0 0 / 0.9);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+}
+
+html[data-header-scrolled] .site-header {
+  background-color: rgb(11 20 43 / 0.98);
+}
+
+html[data-header="clear"] .site-header[data-home]:not([data-menu-open]) {
+  border-bottom-color: transparent;
+  background-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  text-shadow: 0 1px 14px rgb(3 5 10 / 0.95);
+}
+
+html[data-header-ready] .site-header {
+  transition:
+    background-color 0.5s cubic-bezier(0.4, 0, 0.2, 1),
+    border-color 0.5s cubic-bezier(0.4, 0, 0.2, 1),
+    box-shadow 0.5s cubic-bezier(0.4, 0, 0.2, 1),
+    backdrop-filter 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Scroll reveal (components/ui/reveal.tsx): fade + rise as content scrolls into view.
+   Progressive: content is visible in the server HTML and stays visible until JavaScript runs.
+   Reveal then hides only what is still below the viewport (data-revealed="false", no
+   transition, so nothing on screen blinks) and fades it in when it scrolls into view. */
+.reveal[data-revealed="false"] {
   opacity: 0;
   transform: translate3d(0, var(--reveal-y, 26px), 0);
-  transition:
-    opacity 0.7s var(--ease-out-expo) var(--reveal-delay, 0s),
-    transform 0.7s var(--ease-out-expo) var(--reveal-delay, 0s);
 }
 
 .reveal[data-revealed="true"] {
   opacity: 1;
   transform: none;
+  transition:
+    opacity 0.7s var(--ease-out-expo) var(--reveal-delay, 0s),
+    transform 0.7s var(--ease-out-expo) var(--reveal-delay, 0s);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .reveal {
+  .reveal[data-revealed] {
     opacity: 1;
     transform: none;
     transition: none;
-  }
-}
-
-@media (scripting: none) {
-  .reveal {
-    opacity: 1;
-    transform: none;
   }
 }
 

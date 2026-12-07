@@ -25,6 +25,7 @@ export function Hero({ section }: { section?: object } = {}) {
   return (
     <section
       id="top"
+      data-header-hero
       className="hero-section relative isolate flex min-h-[100svh] flex-col overflow-hidden bg-[#03050a] text-white lg:min-h-[max(100svh,640px)]"
     >
       <div className="pointer-events-none absolute inset-0 -z-10">
@@ -51,8 +52,11 @@ export function Hero({ section }: { section?: object } = {}) {
               src={EAGLE.src}
               alt=""
               fill
+              loading="eager"
               quality={92}
-              sizes="900px"
+              // Same sizes (and so the same URL) as the main layer: the browser reuses that
+              // download instead of fetching a second, lazily loaded copy of the artwork.
+              sizes="(max-width: 768px) 90vw, (max-width: 1280px) 75vw, 1200px"
               className="object-cover"
             />
           </div>
