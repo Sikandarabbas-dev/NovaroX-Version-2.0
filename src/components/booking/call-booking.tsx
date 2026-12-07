@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   AlertCircle,
@@ -8,6 +8,7 @@ import {
   ArrowRight,
   CalendarCheck,
   Check,
+  Globe2,
   Info,
   Loader2,
   MailCheck,
@@ -20,41 +21,50 @@ import { useSiteSettings } from "@/components/site/site-settings-context";
 import { COUNTRIES, COUNTRY_ALIASES } from "@/lib/countries";
 import { useMountedReducedMotion } from "@/lib/use-mounted-reduced-motion";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { BOOKING, describeSlot, longDateLabel, slotEnd, slotRangeLabel, upcomingSlots, zoneAbbr, zoned } from "@/lib/booking";
+import { notifyByEmail, saveErrorMessage, saveInquiry } from "@/lib/submit-inquiry";
 
 const EASE = [0.16, 1, 0.3, 1] as const;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
-const TIME_WINDOWS = [
-  { id: "morning", label: "Morning", range: "9:00 – 12:00" },
-  { id: "midday", label: "Midday", range: "12:00 – 15:00" },
-  { id: "afternoon", label: "Afternoon", range: "15:00 – 18:00" },
-];
+const STEPS = ["Date & time", "Your details", "Confirm"] as const;
 
-const STEPS = ["Preferred time", "Your details", "Confirm"] as const;
-
-// Today's date as a stable string, read only in the browser (server renders no dates, so there
-// is no hydration mismatch and no dates from the server's clock).
+// The current minute and the device's time zone, read only in the browser (the server renders no
+// dates or slots, so there is no hydration mismatch and nothing from the server's clock).
 const subscribe = () => () => {};
-const todayKey = () => new Date().toDateString();
+const currentMinute = () => Math.floor(Date.now() / 60_000);
+const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "";
 
-function nextWeekdays(fromKey: string, count: number) {
-  if (!fromKey) return [];
-  const out: Date[] = [];
-  const d = new Date(fromKey);
-  while (out.length < count) {
-    d.setDate(d.getDate() + 1);
-    const day = d.getDay();
-    if (day !== 0 && day !== 6) out.push(new Date(d));
+const dayLabel = (d: Date, tz: string) => d.toLocaleDateString("en-GB", { timeZone: tz, weekday: "short" });
+const dateLabel = (d: Date, tz: string) => d.toLocaleDateString("en-GB", { timeZone: tz, day: "numeric", month: "short" });
+
+type Day = { key: string; slots: Date[] };
+
+/** The next BOOKING.days dates (in the visitor's time zone) that have NovaroX working-hour slots. */
+function daysWithSlots(minute: number, tz: string): Day[] {
+  if (!minute || !tz) return [];
+  const byDay = new Map<string, Date[]>();
+  for (const slot of upcomingSlots(new Date(minute * 60_000))) {
+    const key = zoned(slot, tz).dateKey;
+    if (!byDay.has(key)) {
+      if (byDay.size === BOOKING.days) break;
+      byDay.set(key, []);
+    }
+    byDay.get(key)!.push(slot);
   }
-  return out;
+  return [...byDay].map(([key, slots]) => ({ key, slots }));
 }
 
-const iso = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-const dayLabel = (d: Date) => d.toLocaleDateString("en-GB", { weekday: "short" });
-const dateLabel = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-const longLabel = (isoDate: string) =>
-  new Date(`${isoDate}T12:00:00`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+/** Start times (ISO) of slots someone has already requested, or null if that couldn't be checked. */
+async function fetchTaken(): Promise<string[] | null> {
+  try {
+    const response = await fetch("/api/booking/availability", { cache: "no-store" });
+    const data = (await response.json()) as { ok?: boolean; taken?: string[] };
+    return response.ok && data.ok ? (data.taken ?? []) : null;
+  } catch {
+    return null;
+  }
+}
 
 const inputClass = (invalid: boolean) =>
   `h-12 w-full rounded-xl border bg-white px-4 text-[14.5px] text-navy placeholder:text-steel/45 transition-[border-color,box-shadow] duration-200 focus:outline-none focus:ring-4 ${
@@ -63,7 +73,7 @@ const inputClass = (invalid: boolean) =>
       : "border-navy/15 hover:border-navy/30 focus:border-flame focus:ring-flame/15"
   }`;
 
-type Errors = Partial<Record<"days" | "windows" | "name" | "email" | "country" | "timezone", string>>;
+type Errors = Partial<Record<"days" | "slot" | "name" | "email" | "country" | "timezone", string>>;
 
 /** Embedded scheduling page from a real provider (Cal.com, Calendly, …) when configured. */
 function ProviderEmbed({ url }: { url: string }) {
@@ -80,14 +90,16 @@ function ProviderEmbed({ url }: { url: string }) {
 }
 
 /**
- * No scheduling provider is connected yet, so this takes a call *request*: the visitor gives
- * preferred days and times, and NovaroX confirms a real time by email. Nothing here claims a
- * time is available or booked.
+ * No scheduling provider (Cal.com etc.) is connected, so this takes a call *request* for one exact
+ * 15-minute slot within NovaroX's working hours (src/lib/booking.ts), shown in the visitor's time
+ * zone. Slots already requested by someone else are disabled (GET /api/booking/availability) and
+ * re-checked when the request is saved (POST /api/inquiry). The request is stored in the database
+ * and NovaroX confirms the appointment by email: nothing here claims the call is booked.
  */
 function CallRequest() {
   const reduce = useMountedReducedMotion();
-  const today = useSyncExternalStore(subscribe, todayKey, () => "");
-  const days = useMemo(() => nextWeekdays(today, 10), [today]);
+  const minute = useSyncExternalStore(subscribe, currentMinute, () => 0);
+  const browserTz = useSyncExternalStore(subscribe, deviceZone, () => "");
   const timezones = useMemo(() => {
     try {
       return Intl.supportedValuesOf("timeZone");
@@ -95,44 +107,56 @@ function CallRequest() {
       return ["UTC"];
     }
   }, []);
-  const browserTz = useSyncExternalStore(
-    subscribe,
-    () => Intl.DateTimeFormat().resolvedOptions().timeZone || "",
-    () => "",
-  );
 
   const [step, setStep] = useState(0);
-  const [picked, setPicked] = useState<string[]>([]);
-  const [windows, setWindows] = useState<string[]>([]);
+  const [chosenTz, setChosenTz] = useState("");
+  const timezone = chosenTz || browserTz;
+  const [dayKey, setDayKey] = useState("");
+  const [slotIso, setSlotIso] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [country, setCountry] = useState("");
-  const [timezone, setTimezone] = useState("");
   const [topic, setTopic] = useState("");
   const [honeypot, setHoneypot] = useState("");
   const contactEmail = useSiteSettings().contact.email;
   const [errors, setErrors] = useState<Errors>({});
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [submitError, setSubmitError] = useState("");
+  const [taken, setTaken] = useState<ReadonlySet<string>>(new Set());
+  const [availability, setAvailability] = useState<"loading" | "ready" | "failed">("loading");
   const sending = useRef(false);
   const top = useRef<HTMLDivElement>(null);
 
-  const toggle = (list: string[], set: (v: string[]) => void, value: string, key: keyof Errors) => {
-    set(list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
-    setErrors((e) => ({ ...e, [key]: undefined }));
-  };
+  const days = useMemo(() => daysWithSlots(minute, timezone), [minute, timezone]);
+  const day = days.find((d) => d.key === dayKey);
+  const slot = slotIso ? new Date(slotIso) : null;
+  const isFree = (s: Date) => !taken.has(s.toISOString());
+
+  const applyTaken = useCallback((list: string[] | null) => {
+    if (list) setTaken(new Set(list));
+    setAvailability(list ? "ready" : "failed");
+  }, []);
+  const loadTaken = useCallback(() => void fetchTaken().then(applyTaken), [applyTaken]);
+
+  useEffect(() => {
+    let live = true;
+    fetchTaken().then((list) => live && applyTaken(list));
+    return () => {
+      live = false;
+    };
+  }, [applyTaken]);
 
   const check = (s: number): Errors => {
     const e: Errors = {};
     if (s === 0) {
-      if (!picked.length) e.days = "Choose at least one day that could work.";
-      if (!windows.length) e.windows = "Choose at least one time of day.";
+      if (!timezone) e.timezone = "Please choose your time zone.";
+      if (!day) e.days = "Choose a date for the call.";
+      else if (!slot || !isFree(slot)) e.slot = "Choose an available 15-minute time slot.";
     }
     if (s === 1) {
       if (name.trim().length < 2) e.name = "Please enter your name.";
       if (!EMAIL_RE.test(email.trim())) e.email = "Please enter a valid email address.";
       if (!country) e.country = "Please choose your country from the list.";
-      if (!timezone) e.timezone = "Please choose your time zone.";
     }
     return e;
   };
@@ -151,71 +175,62 @@ function CallRequest() {
       if (Object.keys(e).length) return;
       return go(step + 1);
     }
-    if (sending.current) return;
+    if (sending.current || !slot) return;
 
     if (honeypot.trim()) {
       setStatus("success");
-      return;
-    }
-    const accessKey = process.env.NEXT_PUBLIC_WEB3FORMS_KEY;
-    if (!accessKey) {
-      setSubmitError("Call requests can't be sent right now. Please email us to arrange a call.");
-      setStatus("error");
       return;
     }
 
     sending.current = true;
     setStatus("loading");
     setSubmitError("");
-    const preferredDays = picked.map(longLabel).join(", ");
-    const preferredTimes =
-      windows
-        .map((id) => TIME_WINDOWS.find((w) => w.id === id))
-        .map((w) => `${w?.label} (${w?.range})`)
-        .join(", ") + ` — ${timezone}`;
+    const requestedTime = describeSlot(slot, timezone);
+    const novaroxTime = describeSlot(slot, BOOKING.timeZone);
 
-    // Copy for the admin inbox (/admin/inquiries). Best effort: never blocks or fails the request.
-    void fetch("/api/inquiry", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        source: "call_request",
-        name: name.trim(),
-        email: email.trim(),
-        country,
-        message: topic.trim(),
-        details: { preferredDays, preferredTimes, timezone },
-      }),
-    }).catch(() => {});
+    // Saved in the database first; the thank-you message only follows a confirmed save.
+    const saved = await saveInquiry({
+      source: "call_request",
+      name: name.trim(),
+      email: email.trim(),
+      country,
+      message: topic.trim(),
+      details: {
+        requestedTime,
+        novaroxTime,
+        timezone,
+        slotStart: slot.toISOString(),
+        slotEnd: slotEnd(slot).toISOString(),
+      },
+    });
+    sending.current = false;
 
-    try {
-      const response = await fetch("https://api.web3forms.com/submit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({
-          access_key: accessKey,
-          subject: `15-minute call request from ${name.trim()}`,
-          from_name: "NovaroX Website — Call request",
-          request_type: "15-minute discovery call (request, not yet confirmed)",
-          name: name.trim(),
-          email: email.trim(),
-          country,
-          timezone,
-          preferred_days: preferredDays,
-          preferred_times: preferredTimes,
-          topic: topic.trim() || "Not provided",
-          botcheck: "",
-        }),
-      });
-      const data = (await response.json().catch(() => null)) as { success?: boolean } | null;
-      if (!response.ok || !data || data.success !== true) throw new Error("failed");
-      setStatus("success");
-    } catch {
-      setSubmitError("We couldn't send your request just now. Please try again, or email us to arrange a call.");
+    if (!saved.ok) {
+      setSubmitError(saveErrorMessage(saved.error, "call"));
       setStatus("error");
-    } finally {
-      sending.current = false;
+      if (saved.error === "slot_taken" || saved.error === "slot_unavailable") {
+        // Someone else got there first (or the slot passed): refresh availability and pick again.
+        if (saved.error === "slot_taken") setTaken((prev) => new Set(prev).add(slot.toISOString()));
+        setSlotIso("");
+        loadTaken();
+        go(0);
+      }
+      return;
     }
+
+    // Optional email copy to NovaroX; never affects the result above.
+    notifyByEmail({
+      subject: `15-minute call request from ${name.trim()}`,
+      from_name: "NovaroX Website — Call request",
+      request_type: "15-minute discovery call (request, to be confirmed by NovaroX)",
+      name: name.trim(),
+      email: email.trim(),
+      country,
+      requested_time: requestedTime,
+      novarox_time: novaroxTime,
+      topic: topic.trim() || "Not provided",
+    });
+    setStatus("success");
   };
 
   const errorText = (key: keyof Errors) =>
@@ -233,13 +248,16 @@ function CallRequest() {
           <MailCheck size={26} strokeWidth={1.8} />
         </span>
         <h2 className="mt-6 text-[clamp(1.6rem,2.6vw,2.1rem)] font-bold leading-tight tracking-[-0.03em] text-navy">
-          Request received. We&rsquo;ll confirm your call by email.
+          Thank you!
         </h2>
         <p className="mt-3 max-w-lg text-[15px] leading-relaxed text-steel">
-          Your call isn&rsquo;t booked yet. We&rsquo;ll check our calendar against your preferred
-          times and email <span className="font-semibold text-navy">{email}</span> within 24 hours
-          with a confirmed time and how we&rsquo;ll connect.
+          Your call request has been successfully submitted. We&rsquo;ll be in touch to confirm your appointment.
         </p>
+        {slot ? (
+          <p className="mt-4 max-w-lg text-[14px] leading-relaxed text-steel">
+            Requested time: <span className="font-semibold text-navy">{describeSlot(slot, timezone)}</span>
+          </p>
+        ) : null}
         <div className="mt-8 flex flex-col gap-3 sm:flex-row">
           <Link href="/contact" className="btn-ghost-light">
             <ArrowLeft size={16} />
@@ -254,6 +272,8 @@ function CallRequest() {
   }
 
   const tzOptions = browserTz && !timezones.includes(browserTz) ? [browserTz, ...timezones] : timezones;
+  const tzName = timezone.replace(/_/g, " ");
+  const abbr = timezone && days[0] ? zoneAbbr(days[0].slots[0], timezone) : "";
 
   return (
     <div ref={top} className="scroll-mt-28 overflow-hidden rounded-[28px] border border-navy/10 bg-white shadow-[0_40px_90px_-55px_rgba(16,27,53,0.55)]">
@@ -292,38 +312,92 @@ function CallRequest() {
                 </h2>
                 <p className="mt-3 flex items-start gap-2 rounded-xl bg-ice/70 px-4 py-3 text-[13.5px] leading-relaxed text-navy/80">
                   <Info size={16} className="mt-0.5 shrink-0 text-flame" aria-hidden="true" />
-                  These are your preferences, not confirmed slots. We&rsquo;ll check our calendar and
-                  email you a confirmed time.
+                  Pick a free 15-minute slot. Your request is saved straight away and we&rsquo;ll email you
+                  to confirm the appointment.
                 </p>
+
+                <div className="mt-7">
+                  <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+                    <label htmlFor="bk-timezone" className="flex items-center gap-1.5 text-[13px] font-semibold text-navy">
+                      <Globe2 size={14} className="text-flame" aria-hidden="true" />
+                      Times shown in your time zone <span className="text-flame">*</span>
+                    </label>
+                    {browserTz && chosenTz && chosenTz !== browserTz ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setChosenTz("");
+                          setDayKey("");
+                          setSlotIso("");
+                        }}
+                        className="text-[12.5px] font-semibold text-navy underline decoration-flame underline-offset-2 hover:text-flame"
+                      >
+                        Use this device&rsquo;s time zone ({browserTz.replace(/_/g, " ")})
+                      </button>
+                    ) : null}
+                  </div>
+                  <SearchableSelect
+                    id="bk-timezone"
+                    value={timezone}
+                    onChange={(v) => {
+                      setChosenTz(v);
+                      setDayKey("");
+                      setSlotIso("");
+                      setErrors((x) => ({ ...x, timezone: undefined }));
+                    }}
+                    options={tzOptions}
+                    placeholder="Search, e.g. Karachi, London, New York"
+                    invalid={Boolean(errors.timezone)}
+                    describedBy={errors.timezone ? "timezone-error" : undefined}
+                    required
+                    noResultsText="No time zone matches. Try a nearby major city."
+                  />
+                  {abbr ? (
+                    <p className="mt-1.5 text-[12.5px] text-steel/75">
+                      {tzName} ({abbr})
+                    </p>
+                  ) : null}
+                  {errorText("timezone")}
+                </div>
 
                 <fieldset className="mt-7" aria-describedby={errors.days ? "days-error" : undefined}>
                   <legend className="text-[13px] font-semibold text-navy">
-                    Days that could work <span className="text-flame">*</span>
+                    Date <span className="text-flame">*</span>
                   </legend>
                   <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
                     {days.length === 0
-                      ? Array.from({ length: 10 }, (_, i) => <span key={i} className="h-[66px] rounded-xl bg-mist" />)
+                      ? Array.from({ length: BOOKING.days }, (_, i) => <span key={i} className="h-[66px] rounded-xl bg-mist" />)
                       : days.map((d) => {
-                          const value = iso(d);
-                          const on = picked.includes(value);
+                          const on = d.key === dayKey;
+                          const free = d.slots.filter(isFree).length;
                           return (
                             <label
-                              key={value}
-                              className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border px-2 py-3 text-center transition-colors duration-200 has-[:focus-visible]:ring-4 has-[:focus-visible]:ring-flame/20 ${
-                                on ? "border-flame bg-flame text-white" : "border-navy/12 text-navy hover:border-navy/30"
+                              key={d.key}
+                              className={`flex flex-col items-center justify-center rounded-xl border px-2 py-3 text-center transition-colors duration-200 has-[:focus-visible]:ring-4 has-[:focus-visible]:ring-flame/20 ${
+                                free === 0
+                                  ? "cursor-not-allowed border-navy/8 text-steel/40"
+                                  : on
+                                    ? "cursor-pointer border-flame bg-flame text-white"
+                                    : "cursor-pointer border-navy/12 text-navy hover:border-navy/30"
                               }`}
                             >
                               <input
-                                type="checkbox"
+                                type="radio"
+                                name="bk-day"
                                 className="sr-only"
                                 checked={on}
-                                onChange={() => toggle(picked, setPicked, value, "days")}
-                                aria-label={longLabel(value)}
+                                disabled={free === 0}
+                                onChange={() => {
+                                  setDayKey(d.key);
+                                  setSlotIso("");
+                                  setErrors((e) => ({ ...e, days: undefined, slot: undefined }));
+                                }}
+                                aria-label={`${longDateLabel(d.slots[0], timezone)}${free === 0 ? " (fully booked)" : ""}`}
                               />
                               <span className={`text-[11.5px] font-semibold uppercase tracking-[0.1em] ${on ? "text-white/80" : "text-steel/70"}`}>
-                                {dayLabel(d)}
+                                {dayLabel(d.slots[0], timezone)}
                               </span>
-                              <span className="mt-0.5 text-[15px] font-bold">{dateLabel(d)}</span>
+                              <span className="mt-0.5 text-[15px] font-bold">{dateLabel(d.slots[0], timezone)}</span>
                             </label>
                           );
                         })}
@@ -331,36 +405,63 @@ function CallRequest() {
                   {errorText("days")}
                 </fieldset>
 
-                <fieldset className="mt-7" aria-describedby={errors.windows ? "windows-error" : undefined}>
+                <fieldset className="mt-7" aria-describedby={errors.slot ? "slot-error" : undefined}>
                   <legend className="text-[13px] font-semibold text-navy">
-                    Preferred time of day (your time zone) <span className="text-flame">*</span>
+                    15-minute time slot <span className="text-flame">*</span>
                   </legend>
-                  <div className="mt-3 grid gap-2 sm:grid-cols-3">
-                    {TIME_WINDOWS.map((w) => {
-                      const on = windows.includes(w.id);
-                      return (
-                        <label
-                          key={w.id}
-                          className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-4 py-3 transition-colors duration-200 has-[:focus-visible]:ring-4 has-[:focus-visible]:ring-flame/20 ${
-                            on ? "border-flame bg-flame/[0.06]" : "border-navy/12 hover:border-navy/30"
-                          }`}
-                        >
-                          <input type="checkbox" className="sr-only" checked={on} onChange={() => toggle(windows, setWindows, w.id, "windows")} />
-                          <span>
-                            <span className="block text-[14.5px] font-semibold text-navy">{w.label}</span>
-                            <span className="block text-[12.5px] text-steel">{w.range}</span>
-                          </span>
-                          <span
-                            aria-hidden="true"
-                            className={`grid h-5 w-5 place-items-center rounded-md border ${on ? "border-flame bg-flame text-white" : "border-navy/25"}`}
-                          >
-                            {on ? <Check size={12} strokeWidth={3} /> : null}
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                  {errorText("windows")}
+                  {!day ? (
+                    <p className="mt-3 rounded-xl border border-dashed border-navy/15 px-4 py-4 text-[13.5px] text-steel">
+                      Choose a date to see the available times.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        {day.slots.map((s) => {
+                          const value = s.toISOString();
+                          const free = isFree(s);
+                          const on = value === slotIso;
+                          return (
+                            <label
+                              key={value}
+                              className={`flex items-center justify-center rounded-xl border px-2 py-2.5 text-center text-[13.5px] font-semibold tabular-nums transition-colors duration-200 has-[:focus-visible]:ring-4 has-[:focus-visible]:ring-flame/20 ${
+                                !free
+                                  ? "cursor-not-allowed border-navy/8 text-steel/40 line-through"
+                                  : on
+                                    ? "cursor-pointer border-flame bg-flame text-white"
+                                    : "cursor-pointer border-navy/12 text-navy hover:border-navy/30"
+                              }`}
+                            >
+                              <input
+                                type="radio"
+                                name="bk-slot"
+                                className="sr-only"
+                                value={value}
+                                checked={on}
+                                disabled={!free}
+                                onChange={() => {
+                                  setSlotIso(value);
+                                  setErrors((e) => ({ ...e, slot: undefined }));
+                                }}
+                                aria-label={`${slotRangeLabel(s, timezone)}${free ? "" : " (already requested)"}`}
+                              />
+                              {slotRangeLabel(s, timezone)}
+                            </label>
+                          );
+                        })}
+                      </div>
+                      {availability === "loading" ? (
+                        <p className="mt-2 flex items-center gap-1.5 text-[12.5px] text-steel/75">
+                          <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                          Checking which times are already taken&hellip;
+                        </p>
+                      ) : availability === "failed" ? (
+                        <p className="mt-2 text-[12.5px] text-steel/75">
+                          We couldn&rsquo;t check live availability; we&rsquo;ll confirm your slot when you send the request.
+                        </p>
+                      ) : null}
+                    </>
+                  )}
+                  {errorText("slot")}
                 </fieldset>
               </>
             ) : null}
@@ -383,7 +484,7 @@ function CallRequest() {
                         setName(e.target.value);
                         setErrors((x) => ({ ...x, name: undefined }));
                       }}
-                      placeholder="e.g., Ayesha Khan"
+                      placeholder="Your Name"
                       aria-invalid={errors.name ? true : undefined}
                       aria-describedby={errors.name ? "name-error" : undefined}
                       className={inputClass(Boolean(errors.name))}
@@ -432,40 +533,6 @@ function CallRequest() {
                     {errorText("country")}
                   </div>
                   <div className="sm:col-span-2">
-                    <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-                      <label htmlFor="bk-timezone" className="text-[13px] font-semibold text-navy">
-                        Time zone <span className="text-flame">*</span>
-                      </label>
-                      {browserTz && timezone !== browserTz ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTimezone(browserTz);
-                            setErrors((x) => ({ ...x, timezone: undefined }));
-                          }}
-                          className="text-[12.5px] font-semibold text-navy underline decoration-flame underline-offset-2 hover:text-flame"
-                        >
-                          Use this device&rsquo;s time zone ({browserTz.replace(/_/g, " ")})
-                        </button>
-                      ) : null}
-                    </div>
-                    <SearchableSelect
-                      id="bk-timezone"
-                      value={timezone}
-                      onChange={(v) => {
-                        setTimezone(v);
-                        setErrors((x) => ({ ...x, timezone: undefined }));
-                      }}
-                      options={tzOptions}
-                      placeholder="Search, e.g. Karachi, London, New York"
-                      invalid={Boolean(errors.timezone)}
-                      describedBy={errors.timezone ? "timezone-error" : undefined}
-                      required
-                      noResultsText="No time zone matches. Try a nearby major city."
-                    />
-                    {errorText("timezone")}
-                  </div>
-                  <div className="sm:col-span-2">
                     <label htmlFor="bk-topic" className="mb-2 flex justify-between text-[13px] font-semibold text-navy">
                       What would you like to discuss?
                       <span className="text-[12px] font-normal text-steel/70">Optional</span>
@@ -483,7 +550,7 @@ function CallRequest() {
               </>
             ) : null}
 
-            {step === 2 ? (
+            {step === 2 && slot ? (
               <>
                 <h2 tabIndex={-1} className="text-[clamp(1.4rem,2.2vw,1.75rem)] font-bold tracking-[-0.03em] text-navy focus:outline-none">
                   Check and send your request
@@ -491,12 +558,8 @@ function CallRequest() {
                 <dl className="mt-6 divide-y divide-navy/10 rounded-2xl border border-navy/10">
                   {[
                     { k: "Call", v: "15-minute discovery call", edit: null },
-                    { k: "Preferred days", v: picked.map(longLabel).join(", "), edit: 0 },
-                    {
-                      k: "Preferred time",
-                      v: `${windows.map((id) => TIME_WINDOWS.find((w) => w.id === id)?.label).join(", ")} · ${timezone.replace(/_/g, " ")}`,
-                      edit: 0,
-                    },
+                    { k: "Date", v: longDateLabel(slot, timezone), edit: 0 },
+                    { k: "Time", v: `${slotRangeLabel(slot, timezone)} · ${tzName} (${zoneAbbr(slot, timezone)})`, edit: 0 },
                     { k: "Name", v: name, edit: 1 },
                     { k: "Email", v: email, edit: 1 },
                     { k: "Country", v: country, edit: 1 },
@@ -519,8 +582,7 @@ function CallRequest() {
                   ))}
                 </dl>
                 <p className="mt-4 text-[13px] leading-relaxed text-steel">
-                  Sending this asks NovaroX for a call. It isn&rsquo;t booked until we email you a
-                  confirmed time.
+                  Sending this requests the call at this time. We&rsquo;ll email you to confirm the appointment.
                 </p>
               </>
             ) : null}

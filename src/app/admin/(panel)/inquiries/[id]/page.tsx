@@ -16,7 +16,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DETAIL_LABELS: Record<string, string> = {
   preferredDays: "Preferred days",
   preferredTimes: "Preferred times",
+  requestedTime: "Requested time (visitor)",
+  novaroxTime: "Requested time (NovaroX)",
   timezone: "Time zone",
+  slotStart: "Slot start (UTC)",
+  slotEnd: "Slot end (UTC)",
 };
 
 function Row({ label, value }: { label: string; value: React.ReactNode }) {

@@ -16,8 +16,8 @@ const browser = await chromium.launch({ channel: "chrome", headless: true });
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const errors = [];
 const track = (p) => {
-  // The mocked Web3Forms failure (HTTP 500) is expected while web3Mode is "failure".
-  p.on("console", (m) => m.type() === "error" && !(web3Mode === "failure" && m.text().includes("status of 500")) && errors.push(`${p.url()}: ${m.text()}`));
+  // The mocked save failure (HTTP 500 from /api/inquiry) is expected while inboxMode is "failure".
+  p.on("console", (m) => m.type() === "error" && !(inboxMode === "failure" && m.text().includes("status of 500")) && errors.push(`${p.url()}: ${m.text()}`));
   p.on("pageerror", (e) => errors.push(`${p.url()}: ${e}`));
 };
 const page = await context.newPage();
@@ -33,10 +33,14 @@ await context.route("https://api.web3forms.com/submit", async (route) => {
 // The forms also copy each submission to /api/inquiry (the admin inbox). Answer it here so test
 // submissions never reach the database behind the server being tested.
 const inboxCalls = [];
+let inboxMode = "success";
 await context.route("**/api/inquiry", async (route) => {
   inboxCalls.push(JSON.parse(route.request().postData() || "{}"));
-  await route.fulfill({ json: { ok: true, stored: false } });
+  await new Promise((r) => setTimeout(r, 400));
+  if (inboxMode === "success") await route.fulfill({ status: 201, json: { ok: true, id: "test" } });
+  else await route.fulfill({ status: 500, json: { ok: false, error: "server" } });
 });
+await context.route("**/api/booking/availability", (route) => route.fulfill({ json: { ok: true, taken: [] } }));
 
 const italicHeadings = (scopeExclude) =>
   page.evaluate((exclude) => {
@@ -282,25 +286,19 @@ await page.waitForTimeout(200);
 ok("form: message min length", await page.locator("#message-error").isVisible());
 await page.fill("#message", "We need a new website and a Google Ads campaign for our textile business.");
 
-web3Mode = "failure";
-const callsBefore = web3Calls.length;
+// The database save (/api/inquiry) decides the outcome; Web3Forms is only an optional email copy.
+inboxMode = "failure";
 await page.getByRole("button", { name: /send inquiry/i }).click();
 await page.waitForTimeout(1200);
 const alertText = (await page.locator('#inquiry-form [role="alert"]').innerText().catch(() => "")) || "";
-const keyMissing = alertText.includes("temporarily unavailable");
-if (keyMissing) {
-  ok("form: no Web3Forms key → honest error, no fake success", web3Calls.length === callsBefore && !(await page.getByText(/has been sent/i).count()));
-  console.log("NOTE  NEXT_PUBLIC_WEB3FORMS_KEY is not set in this build; success path not testable here.");
-} else {
-  ok("form: failed response → error shown, no success", alertText.includes("couldn't send") && !(await page.getByText(/has been sent/i).count()));
-  web3Mode = "success";
-  await page.getByRole("button", { name: /try again/i }).click();
-  ok("form: loading state + button disabled", await page.locator("#inquiry-form").getByRole("button", { name: /sending/i }).isDisabled());
-  await page.getByText(/has been sent/i).waitFor({ timeout: 5000 });
-  const sent = web3Calls.at(-1);
-  ok("form: success only after OK response", true);
-  ok("form: payload complete", sent.country === "Pakistan" && sent.services.includes("Web Development") && sent.budget && sent.timeline && sent.access_key);
-}
+ok("form: failed save → error shown, no success", alertText.includes("couldn't send") && !(await page.getByText("Thank you!").count()));
+inboxMode = "success";
+await page.getByRole("button", { name: /try again/i }).click();
+ok("form: loading state + button disabled", await page.locator("#inquiry-form").getByRole("button", { name: /sending/i }).isDisabled());
+await page.getByText("Thank you!").waitFor({ timeout: 5000 });
+ok("form: thank-you only after the save succeeds", await page.getByText("Your inquiry has been successfully submitted. Our team will get back to you soon.").isVisible());
+const sent = inboxCalls.at(-1);
+ok("form: payload complete", sent.source === "contact_form" && sent.country === "Pakistan" && sent.services.includes("Web Development") && sent.budget && sent.timeline);
 
 // ---------------- Book a call ----------------
 await page.goto(`${BASE}/book-a-call`, { waitUntil: "networkidle" });
@@ -310,33 +308,35 @@ const iframe = await page.locator("iframe").count();
 if (iframe) {
   ok("booking: provider embed shown", true);
 } else {
-  ok("booking: no fake confirmed slots (preferences notice)", await page.getByText(/preferences, not confirmed slots/i).isVisible());
+  ok("booking: honest notice (request, confirmed by email)", await page.getByText(/we’ll email you to confirm the appointment/i).isVisible());
+  ok("booking: no fixed Morning/Midday/Afternoon windows", !(await page.getByText(/^(Morning|Midday|Afternoon)$/).count()));
+  await page.fill("#bk-timezone", "london");
+  await page.keyboard.press("Enter");
+  ok("booking: time zone search", (await page.inputValue("#bk-timezone")) === "Europe/London");
+  ok("booking: 20 dates", (await page.locator('input[name="bk-day"]').count()) === 20);
   await page.getByRole("button", { name: /continue/i }).click();
-  ok("booking: day + time required", (await page.locator("#days-error").isVisible()) && (await page.locator("#windows-error").isVisible()));
-  await page.locator("fieldset").first().locator("label").nth(1).click();
-  await page.locator("fieldset").nth(1).locator("label").first().click();
+  ok("booking: date required", await page.locator("#days-error").isVisible());
+  await page.locator('input[name="bk-day"]:not([disabled])').first().locator("xpath=..").click();
+  const slotLabels = await page.locator('input[name="bk-slot"]').evaluateAll((els) => els.map((e) => e.parentElement.innerText.trim()));
+  ok("booking: exact 15-minute slots with end times", slotLabels.length > 0 && slotLabels.every((t) => /^\d\d:\d\d – \d\d:\d\d$/.test(t)), slotLabels.slice(0, 3).join(", "));
+  await page.locator('input[name="bk-slot"]:not([disabled])').first().locator("xpath=..").click();
   await page.getByRole("button", { name: /continue/i }).click();
   await page.waitForTimeout(500);
+  ok("booking: name placeholder has no sample name", (await page.getAttribute("#bk-name", "placeholder")) === "Your Name");
   await page.fill("#bk-name", "Test Person");
   await page.fill("#bk-email", "test@example.com");
   await page.click("#bk-country");
   await page.fill("#bk-country", "united k");
   await page.keyboard.press("Enter");
-  await page.fill("#bk-timezone", "london");
-  await page.keyboard.press("Enter");
-  ok("booking: time zone search", (await page.inputValue("#bk-timezone")) === "Europe/London");
   await page.getByRole("button", { name: /continue/i }).click();
   await page.waitForTimeout(500);
   ok("booking: review step", await page.getByRole("heading", { name: "Check and send your request" }).isVisible());
-  web3Mode = "success";
+  inboxMode = "success";
   await page.getByRole("button", { name: /send call request/i }).click();
-  await page.waitForTimeout(1500);
-  const bookingAlert = await page.locator('main form [role="alert"]').innerText().catch(() => "");
-  if (bookingAlert.includes("can't be sent")) {
-    ok("booking: no key → honest error, nothing claimed as booked", !(await page.getByText(/request received/i).count()));
-  } else {
-    ok("booking: confirmation says not booked yet", await page.getByText(/isn’t booked yet/i).isVisible());
-  }
+  await page.getByText("Thank you!").waitFor({ timeout: 5000 });
+  ok("booking: thank-you after save, appointment still to be confirmed", await page.getByText(/call request has been successfully submitted\. We’ll be in touch to confirm your appointment/).isVisible());
+  const call = inboxCalls.at(-1);
+  ok("booking: saved payload has the exact slot", call.source === "call_request" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:00\.000Z$/.test(call.details.slotStart) && call.details.timezone === "Europe/London");
 }
 
 // ---------------- Responsive ----------------

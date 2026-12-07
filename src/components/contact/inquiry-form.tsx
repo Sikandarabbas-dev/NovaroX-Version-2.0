@@ -24,6 +24,7 @@ import { useSiteSettings } from "@/components/site/site-settings-context";
 import { COUNTRIES, COUNTRY_ALIASES } from "@/lib/countries";
 import { useMountedReducedMotion } from "@/lib/use-mounted-reduced-motion";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { notifyByEmail, saveErrorMessage, saveInquiry } from "@/lib/submit-inquiry";
 
 const OTHER = "Other / Not Sure Yet";
 
@@ -147,7 +148,6 @@ export function InquiryForm() {
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [submitError, setSubmitError] = useState("");
   const contactEmail = useSiteSettings().contact.email;
-  const [submittedName, setSubmittedName] = useState("");
   const reduce = useMountedReducedMotion();
   const submitting = useRef(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -210,8 +210,6 @@ export function InquiryForm() {
     setErrors((prev) => ({ ...prev, services: undefined }));
   };
 
-  const firstName = () => values.name.trim().split(/\s+/)[0] || "there";
-
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (step < STEPS.length - 1) return next();
@@ -228,16 +226,7 @@ export function InquiryForm() {
 
     // Honeypot filled: a bot. Show the normal confirmation without sending anything.
     if (honeypot.trim()) {
-      setSubmittedName(firstName());
       setStatus("success");
-      return;
-    }
-
-    // Web3Forms delivers to the inbox tied to this access key (the email in CMS → Site settings should match it).
-    const accessKey = process.env.NEXT_PUBLIC_WEB3FORMS_KEY;
-    if (!accessKey) {
-      setSubmitError("Our form is temporarily unavailable. Please email us directly.");
-      setStatus("error");
       return;
     }
 
@@ -257,36 +246,17 @@ export function InquiryForm() {
       message: values.message.trim(),
     };
 
-    // Copy for the admin inbox (/admin/inquiries). Best effort: never blocks or fails the submission.
-    void fetch("/api/inquiry", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }).catch(() => {});
-
-    try {
-      const response = await fetch("https://api.web3forms.com/submit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({
-          access_key: accessKey,
-          subject: `New NovaroX Project Query from ${payload.name}`,
-          from_name: "NovaroX Website",
-          ...payload,
-          botcheck: "",
-        }),
-      });
-      const data = (await response.json().catch(() => null)) as { success?: boolean } | null;
-      if (!response.ok || !data || data.success !== true) throw new Error("submission failed");
-
-      setSubmittedName(firstName());
-      setStatus("success");
-    } catch {
-      setSubmitError("We couldn't send your inquiry just now. Please try again, or email us directly.");
+    // The database is the source of truth: success is shown only once /api/inquiry has stored it.
+    const saved = await saveInquiry({ source: "contact_form", ...payload });
+    submitting.current = false;
+    if (!saved.ok) {
+      setSubmitError(saveErrorMessage(saved.error, "inquiry"));
       setStatus("error");
-    } finally {
-      submitting.current = false;
+      return;
     }
+    // Optional email copy to NovaroX; never affects the result above.
+    notifyByEmail({ subject: `New NovaroX Project Query from ${payload.name}`, from_name: "NovaroX Website", ...payload });
+    setStatus("success");
   };
 
   const reset = () => {
@@ -312,15 +282,10 @@ export function InquiryForm() {
               <CheckCircle2 size={28} strokeWidth={1.8} />
             </span>
             <h2 className="mt-6 text-[clamp(1.6rem,2.6vw,2.1rem)] font-bold leading-tight tracking-[-0.03em] text-navy">
-              Thank you, {submittedName}. Your inquiry has been sent.
+              Thank you!
             </h2>
             <p className="mt-3 max-w-md text-[15px] leading-relaxed text-steel">
-              We&rsquo;ll reply to <span className="font-semibold text-navy">{values.email || "your email"}</span> within
-              24 hours. If anything is urgent, email{" "}
-              <a href={`mailto:${contactEmail}`} className="font-semibold text-navy underline decoration-flame underline-offset-2">
-                {contactEmail}
-              </a>
-              .
+              Your inquiry has been successfully submitted. Our team will get back to you soon.
             </p>
             <button type="button" onClick={reset} className="btn-ghost-light mt-8">
               Send another inquiry
@@ -389,7 +354,7 @@ export function InquiryForm() {
                           name="name"
                           type="text"
                           autoComplete="name"
-                          placeholder="e.g., Ayesha Khan"
+                          placeholder="Your Name"
                           value={values.name}
                           onChange={(e) => set("name")(e.target.value)}
                           onBlur={() => values.name && blurValidate("name")}
@@ -452,7 +417,7 @@ export function InquiryForm() {
                           name="company"
                           type="text"
                           autoComplete="organization"
-                          placeholder="e.g., Khan Textiles"
+                          placeholder="Company / Organization"
                           value={values.company}
                           onChange={(e) => set("company")(e.target.value)}
                           className={inputClass(false)}

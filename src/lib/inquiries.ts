@@ -57,8 +57,51 @@ export async function recentFromIp(ipHash: string) {
   return n;
 }
 
+/** A call request asked for a slot that another stored request already holds. */
+export class SlotTakenError extends Error {
+  constructor() {
+    super("slot taken");
+    this.name = "SlotTakenError";
+  }
+}
+
+// A requested call slot stays taken unless the inquiry is marked lost or spam in the admin inbox.
+const holdsSlot = sql`${schema.inquiries.source} = 'call_request' and ${schema.inquiries.status} not in ('lost', 'spam')`;
+
+/** Start times (ISO, UTC) of call slots that are already requested, from `since` on. */
+export async function takenSlots(since: Date) {
+  const slot = sql<string>`${schema.inquiries.details} ->> 'slotStart'`;
+  const rows = await getDb()
+    .select({ slot })
+    .from(schema.inquiries)
+    .where(and(holdsSlot, sql`${slot} >= ${since.toISOString()}`));
+  return rows.map((r) => r.slot).filter(Boolean);
+}
+
+/**
+ * Stores a submission and returns its id once the database has committed it. A call request with
+ * a `slotStart` is stored only if no other request holds that slot: a transaction-scoped advisory
+ * lock per slot makes the check and the insert atomic, so two visitors can't take the same slot.
+ */
 export async function storeInquiry(input: InquiryInput, ipHash: string | null) {
-  const [row] = await getDb()
+  const slotStart = input.source === "call_request" ? input.details.slotStart : undefined;
+  if (!slotStart) return insertInquiry(getDb(), input, ipHash);
+  return getDb().transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`nx-call-slot:${slotStart}`}))`);
+    const [taken] = await tx
+      .select({ id: schema.inquiries.id })
+      .from(schema.inquiries)
+      .where(and(holdsSlot, sql`${schema.inquiries.details} ->> 'slotStart' = ${slotStart}`))
+      .limit(1);
+    if (taken) throw new SlotTakenError();
+    return insertInquiry(tx, input, ipHash);
+  });
+}
+
+type Writer = Pick<ReturnType<typeof getDb>, "insert">;
+
+async function insertInquiry(db: Writer, input: InquiryInput, ipHash: string | null) {
+  const [row] = await db
     .insert(schema.inquiries)
     .values({
       source: input.source,
